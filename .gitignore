@@ -1,0 +1,31 @@
+# Node
+node_modules/
+dist/
+coverage/
+npm-debug.log*
+
+# Environnement / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/terraform.tfvars
+infra/terraform/crash.log
+infra/terraform/*.tfplan
+
+# Ansible (fichiers générés)
+ansible/inventory/hosts.ini
+ansible/artifacts/
+ansible/collections/
+
+# Divers
+.DS_Store
+.idea/
+.vscode/
+rendered.yaml

@@ -1,0 +1,92 @@
+# PostgreSQL en StatefulSet : identité stable (pod -0) et volume persistant
+# (PVC) qui survit aux redémarrages et aux mises à jour du chart.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "commerce.postgresql.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- include "commerce.selectorLabels" (list . "postgresql") | nindent 4 }}
+spec:
+  type: ClusterIP   # jamais exposé hors du cluster
+  ports:
+    - name: postgres
+      port: {{ .Values.postgresql.port }}
+      targetPort: postgres
+  selector:
+    {{- include "commerce.selectorLabels" (list . "postgresql") | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "commerce.postgresql.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- include "commerce.selectorLabels" (list . "postgresql") | nindent 4 }}
+spec:
+  serviceName: {{ include "commerce.postgresql.name" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "commerce.selectorLabels" (list . "postgresql") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "commerce.labels" . | nindent 8 }}
+        {{- include "commerce.selectorLabels" (list . "postgresql") | nindent 8 }}
+      annotations:
+        # Redémarre PostgreSQL si le Secret du chart change
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        fsGroup: 70          # groupe "postgres" de l'image alpine
+      containers:
+        - name: postgresql
+          image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.postgresql.auth.database | quote }}
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "commerce.db.secretName" . }}
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "commerce.db.secretName" . }}
+                  key: DB_PASSWORD
+            # Sous-dossier : évite l'erreur "directory not empty" (lost+found) sur certains volumes
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -h 127.0.0.1"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgresql.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgresql.persistence.size }}

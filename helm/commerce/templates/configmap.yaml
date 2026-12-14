@@ -1,0 +1,15 @@
+# Configuration NON sensible de l'API, injectée en variables d'environnement.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "commerce.backend.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+data:
+  NODE_ENV: "production"
+  PORT: {{ .Values.backend.port | quote }}
+  LOG_LEVEL: {{ .Values.backend.logLevel | quote }}
+  SEED_DEMO_DATA: {{ .Values.backend.seedDemoData | quote }}
+  DB_HOST: {{ include "commerce.postgresql.name" . | quote }}
+  DB_PORT: {{ .Values.postgresql.port | quote }}
+  DB_NAME: {{ .Values.postgresql.auth.database | quote }}

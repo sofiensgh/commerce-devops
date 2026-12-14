@@ -1,0 +1,34 @@
+---
+- name: Vérifier la version de Helm installée
+  ansible.builtin.command: helm version --short
+  register: helm_current
+  changed_when: false
+  failed_when: false
+
+- name: Installer Helm {{ helm_version }}
+  when: helm_current.rc != 0 or helm_version not in helm_current.stdout
+  block:
+    - name: Créer le dossier de téléchargement
+      ansible.builtin.file:
+        path: "/opt/helm-{{ helm_version }}"
+        state: directory
+        mode: "0755"
+
+    - name: Télécharger et extraire l'archive Helm
+      ansible.builtin.unarchive:
+        src: "https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz"
+        dest: "/opt/helm-{{ helm_version }}"
+        remote_src: true
+        creates: "/opt/helm-{{ helm_version }}/linux-amd64/helm"
+
+    - name: Installer le binaire helm
+      ansible.builtin.copy:
+        src: "/opt/helm-{{ helm_version }}/linux-amd64/helm"
+        dest: /usr/local/bin/helm
+        remote_src: true
+        mode: "0755"
+
+- name: Activer l'autocomplétion Helm
+  ansible.builtin.lineinfile:
+    path: "/home/{{ admin_user }}/.bashrc"
+    line: "source <(helm completion bash)"

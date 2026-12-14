@@ -1,0 +1,96 @@
+# Valeurs par défaut du chart. Surcharger avec -f ou --set, par ex. :
+#   helm upgrade --install commerce helm/commerce -n commerce --create-namespace \
+#     --set global.imageTag=<sha> --set global.imageRegistry=ghcr.io/<owner>
+
+global:
+  # Registry et tag communs au backend et au frontend (la CD passe le SHA du commit)
+  imageRegistry: ghcr.io/votre-compte
+  imageTag: latest
+  imagePullPolicy: IfNotPresent
+  # Si les packages GHCR restent privés : créer un secret docker-registry et le citer ici
+  imagePullSecrets: []
+  # - name: ghcr-pull
+
+backend:
+  replicaCount: 2
+  image:
+    repository: commerce-backend   # => <imageRegistry>/commerce-backend:<imageTag>
+    tag: ""                        # vide = global.imageTag
+  port: 3000
+  seedDemoData: true
+  logLevel: info
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
+  # Sondes : liveness = processus vivant ; readiness = base joignable
+  livenessProbe:
+    path: /health/live
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    failureThreshold: 3
+  readinessProbe:
+    path: /health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+
+frontend:
+  replicaCount: 2
+  image:
+    repository: commerce-frontend
+    tag: ""
+  port: 8080
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+postgresql:
+  image:
+    repository: postgres
+    tag: "16-alpine"
+  port: 5432
+  auth:
+    database: commerce
+    username: commerce
+    # Mot de passe par défaut UNIQUEMENT pour helm lint / tests locaux.
+    # En CD on utilise existingSecret (Secret créé à partir des secrets GitHub).
+    password: "change-me-in-ci"
+    # Nom d'un Secret existant contenant DB_USER et DB_PASSWORD.
+    # Si renseigné, le chart ne crée pas son propre Secret.
+    existingSecret: ""
+  persistence:
+    size: 2Gi
+    storageClass: local-path   # provisioner par défaut de k3s (disque du nœud)
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+ingress:
+  enabled: true
+  className: traefik           # Ingress Controller fourni par k3s
+  # Vide = toutes les requêtes HTTP arrivant sur l'IP publique.
+  # Avec un nom de domaine (ou <ip>.nip.io) : host: commerce.example.com
+  host: ""
+  annotations: {}
+  tls: []
+  # - secretName: commerce-tls
+  #   hosts: [commerce.example.com]
+
+monitoring:
+  serviceMonitor:
+    # Nécessite les CRD du Prometheus Operator (kube-prometheus-stack installé AVANT)
+    enabled: false
+    interval: 15s
+    labels: {}
+  grafanaDashboard:
+    # ConfigMap détectée par le sidecar Grafana (label grafana_dashboard=1)
+    enabled: false

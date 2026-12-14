@@ -1,0 +1,13 @@
+apiVersion: v2
+name: commerce
+description: Application CRUD de gestion de commerce (React + Express + PostgreSQL) avec Ingress et monitoring Prometheus
+type: application
+version: 1.0.0        # version du CHART (à incrémenter quand les templates changent)
+appVersion: "1.0.0"   # version de l'APPLICATION (le tag d'image est passé par la CD)
+keywords:
+  - commerce
+  - express
+  - react
+  - postgresql
+maintainers:
+  - name: commerce-devops

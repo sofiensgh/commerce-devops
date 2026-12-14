@@ -1,0 +1,11 @@
+# Exemple : le vrai fichier hosts.ini est GÉNÉRÉ par `terraform apply`.
+[k3s_server]
+k3s-server ansible_host=203.0.113.25 private_ip=10.20.1.10
+
+[k3s_server:vars]
+ansible_user=ubuntu
+ansible_ssh_private_key_file=~/.ssh/labsuser.pem
+ansible_python_interpreter=/usr/bin/python3
+public_ip=203.0.113.25
+grafana_node_port=30300
+prometheus_node_port=30900

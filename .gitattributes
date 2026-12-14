@@ -1,0 +1,5 @@
+# Fins de ligne LF partout : un script bash ou un YAML en CRLF (Windows)
+# casse l'exécution sur Linux (« /usr/bin/env: 'bash\r': No such file »).
+* text=auto eol=lf
+*.png binary
+*.jpg binary

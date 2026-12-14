@@ -1,0 +1,43 @@
+{{- if .Values.ingress.enabled }}
+# Point d'entrée HTTP unique (Traefik, port 80 du nœud) :
+#   /api/*  -> Service backend  (API Express)
+#   /*      -> Service frontend (React servi par Nginx)
+# Traefik choisit la règle au préfixe le plus long : /api gagne sur /.
+# /metrics et /health ne sont PAS exposés publiquement (seul /api/health l'est).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "commerce.fullname" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- with .Values.ingress.host }}
+      host: {{ . | quote }}
+      {{- end }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "commerce.backend.name" . }}
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "commerce.frontend.name" . }}
+                port:
+                  name: http
+{{- end }}

@@ -1,0 +1,85 @@
+# Validation locale de toute la stack AVANT AWS.
+#   docker compose up -d --build                       -> app (front + API + PostgreSQL)
+#   docker compose --profile monitoring up -d --build  -> + Prometheus + Grafana
+# Frontend : http://localhost:8080 | API : http://localhost:3000/api/health
+# Prometheus : http://localhost:9090 | Grafana : http://localhost:3001 (admin / admin)
+name: commerce
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-commerce}
+      POSTGRES_USER: ${DB_USER:-commerce}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-commerce}
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # persistance des données
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  backend:
+    build: ./backend
+    image: ${REGISTRY:-ghcr.io/votre-compte}/commerce-backend:${TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy        # attend que PostgreSQL soit prêt
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SEED_DEMO_DATA: "true"
+      DB_HOST: db                          # nom du service = nom DNS dans le réseau compose
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-commerce}
+      DB_USER: ${DB_USER:-commerce}
+      DB_PASSWORD: ${DB_PASSWORD:-commerce}
+    ports:
+      - "3000:3000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_APP_VERSION: ${TAG:-local}
+    image: ${REGISTRY:-ghcr.io/votre-compte}/commerce-frontend:${TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      BACKEND_URL: http://backend:3000
+    ports:
+      - "8080:8080"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./monitoring/local/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./monitoring/local/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./helm/commerce/dashboards:/var/lib/grafana/dashboards:ro   # même dashboard qu'en K8s
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  pgdata:

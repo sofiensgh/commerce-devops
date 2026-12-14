@@ -1,0 +1,23 @@
+---
+# Configuration complète du nœud k3s :
+#   ansible-playbook playbooks/site.yml
+# Idempotent : un deuxième lancement doit afficher changed=0 (ou presque).
+- name: Configurer le nœud k3s (Docker, k3s, kubectl, Helm)
+  hosts: k3s_server
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Attendre que SSH et cloud-init soient prêts
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Attendre la fin de cloud-init (verrous apt libérés)
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+
+  roles:
+    - role: common
+    - role: docker
+    - role: k3s
+    - role: helm

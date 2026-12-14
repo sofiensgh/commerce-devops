@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "commerce.backend.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- include "commerce.selectorLabels" (list . "backend") | nindent 4 }}
+spec:
+  replicas: {{ .Values.backend.replicaCount }}
+  revisionHistoryLimit: 5
+  # Rolling update sans interruption : un nouveau pod doit être Ready avant
+  # qu'un ancien soit supprimé.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "commerce.selectorLabels" (list . "backend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "commerce.labels" . | nindent 8 }}
+        {{- include "commerce.selectorLabels" (list . "backend") | nindent 8 }}
+      annotations:
+        # Si la ConfigMap change, le hash change -> les pods sont redéployés
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      {{- include "commerce.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000          # utilisateur "node" de l'image
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Attend que PostgreSQL accepte les connexions avant de lancer l'API
+        - name: wait-for-db
+          image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
+          command:
+            - sh
+            - -c
+            - until pg_isready -h "$DB_HOST" -p "$DB_PORT"; do echo "attente de PostgreSQL..."; sleep 2; done
+          envFrom:
+            - configMapRef:
+                name: {{ include "commerce.backend.name" . }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: backend
+          image: {{ include "commerce.image" (list . .Values.backend.image) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.port }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "commerce.backend.name" . }}
+            - secretRef:
+                name: {{ include "commerce.db.secretName" . }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.backend.livenessProbe.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.backend.livenessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.livenessProbe.periodSeconds }}
+            failureThreshold: {{ .Values.backend.livenessProbe.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.backend.readinessProbe.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.backend.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.readinessProbe.periodSeconds }}
+            failureThreshold: {{ .Values.backend.readinessProbe.failureThreshold }}
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "commerce.backend.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- include "commerce.selectorLabels" (list . "backend") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http          # nom référencé par le ServiceMonitor
+      port: {{ .Values.backend.port }}
+      targetPort: http
+  selector:
+    {{- include "commerce.selectorLabels" (list . "backend") | nindent 4 }}

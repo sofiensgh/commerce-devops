@@ -1,0 +1,18 @@
+Application {{ .Chart.Name }} déployée (release {{ .Release.Name }}, namespace {{ .Release.Namespace }}).
+Images : {{ include "commerce.image" (list . .Values.backend.image) }}
+         {{ include "commerce.image" (list . .Values.frontend.image) }}
+
+Vérifications :
+  kubectl -n {{ .Release.Namespace }} get pods,svc,ingress,pvc
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "commerce.backend.name" . }}
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "commerce.backend.name" . }} --tail=50
+
+Accès :
+{{- if .Values.ingress.enabled }}
+  Frontend : http://{{ .Values.ingress.host | default "<IP_PUBLIQUE>" }}/
+  API      : http://{{ .Values.ingress.host | default "<IP_PUBLIQUE>" }}/api/health
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "commerce.frontend.name" . }} 8080:80
+{{- end }}
+
+Retour arrière : helm -n {{ .Release.Namespace }} rollback {{ .Release.Name }}

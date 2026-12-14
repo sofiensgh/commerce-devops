@@ -1,0 +1,219 @@
+# =============================================================================
+# CI — Intégration continue
+#   Déclencheurs : push sur main, pull request vers main, lancement manuel.
+#   1) Qualité : lint + tests (backend, frontend), validation IaC (Terraform,
+#      Helm, Ansible) — jobs parallèles.
+#   2) Test d'intégration : toute la stack avec docker compose.
+#   3) Build + push des images vers GHCR (uniquement sur main) avec les tags
+#      <sha du commit> et latest.
+#   Aucune action AWS ici : la CI ne consomme AUCUN crédit du Learner Lab.
+# =============================================================================
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  TERRAFORM_VERSION: "1.14.0"
+  HELM_VERSION: "v3.22.2"
+
+jobs:
+  backend:
+    name: Backend (lint + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  frontend:
+    name: Frontend (lint + tests + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  terraform:
+    name: Terraform (fmt + validate)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+      - run: terraform fmt -check -recursive -diff
+      # -backend=false : aucun accès AWS ni état distant nécessaire pour valider
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  helm:
+    name: Helm (lint + template + kubeconform)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: helm lint
+        run: |
+          helm lint helm/commerce --strict
+          helm lint helm/commerce --strict \
+            --set monitoring.serviceMonitor.enabled=true \
+            --set monitoring.grafanaDashboard.enabled=true \
+            --set postgresql.auth.existingSecret=db-credentials
+      - name: Rendu des manifestes
+        run: |
+          helm template commerce helm/commerce -n commerce \
+            --set global.imageRegistry=ghcr.io/example \
+            --set global.imageTag=${{ github.sha }} \
+            --set monitoring.serviceMonitor.enabled=true \
+            --set monitoring.grafanaDashboard.enabled=true > rendered.yaml
+      - name: Validation des schémas Kubernetes (kubeconform)
+        run: |
+          docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:latest \
+            -strict -summary -ignore-missing-schemas /w/rendered.yaml
+
+  ansible:
+    name: Ansible (ansible-lint)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ansible-core ansible-lint
+      - run: ansible-galaxy collection install -r requirements.yml
+      - run: ansible-lint
+
+  integration:
+    name: Test d'intégration (docker compose)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Démarrer la stack
+        # --wait : attend que les healthchecks de tous les services soient OK
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Scénario CRUD de bout en bout (via Nginx -> API -> PostgreSQL)
+        run: |
+          set -euo pipefail
+          B=http://localhost:8080/api
+          curl -fsS "$B/health"
+          CAT=$(curl -fsS -X POST $B/categories -H 'Content-Type: application/json' -d '{"name":"CI"}' | jq .id)
+          PROD=$(curl -fsS -X POST $B/products -H 'Content-Type: application/json' \
+            -d "{\"name\":\"Produit CI\",\"sku\":\"CI-1\",\"price\":10,\"stock\":5,\"category_id\":$CAT}" | jq .id)
+          CUST=$(curl -fsS -X POST $B/customers -H 'Content-Type: application/json' \
+            -d '{"first_name":"Ci","last_name":"Bot","email":"ci@example.com"}' | jq .id)
+          ORDER=$(curl -fsS -X POST $B/orders -H 'Content-Type: application/json' \
+            -d "{\"customer_id\":$CUST,\"items\":[{\"product_id\":$PROD,\"quantity\":2}]}")
+          echo "$ORDER" | jq -e '.total == 20'
+          curl -fsS "$B/products/$PROD" | jq -e '.stock == 3'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/orders -H 'Content-Type: application/json' \
+            -d "{\"customer_id\":$CUST,\"items\":[{\"product_id\":$PROD,\"quantity\":99}]}")" = "409"
+          curl -fsS http://localhost:3000/metrics | grep -q commerce_orders_created_total
+          curl -fsS -o /dev/null http://localhost:8080/
+          echo "Scénario d'intégration OK"
+      - name: Logs en cas d'échec
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Arrêt
+        if: always()
+        run: docker compose down -v
+
+  images:
+    name: Build & push image ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    needs: [backend, frontend, terraform, helm, ansible, integration]
+    permissions:
+      contents: read
+      packages: write   # nécessaire pour pousser sur ghcr.io avec GITHUB_TOKEN
+    strategy:
+      matrix:
+        component: [backend, frontend]
+    env:
+      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nom d'image en minuscules (exigence des registries)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/commerce-${{ matrix.component }}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Connexion à GHCR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags et labels OCI
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build (et push sur main)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.component }}
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VITE_APP_VERSION=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+      - name: Résumé
+        run: |
+          {
+            echo "### Image ${{ matrix.component }}"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo "Poussée : ${PUSH}"
+          } >> "$GITHUB_STEP_SUMMARY"

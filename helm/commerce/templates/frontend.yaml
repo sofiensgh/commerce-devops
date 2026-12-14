@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "commerce.frontend.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- include "commerce.selectorLabels" (list . "frontend") | nindent 4 }}
+spec:
+  replicas: {{ .Values.frontend.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "commerce.selectorLabels" (list . "frontend") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "commerce.labels" . | nindent 8 }}
+        {{- include "commerce.selectorLabels" (list . "frontend") | nindent 8 }}
+    spec:
+      {{- include "commerce.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101           # utilisateur "nginx" de l'image unprivileged
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: {{ include "commerce.image" (list . .Values.frontend.image) | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.frontend.port }}
+          env:
+            # Utilisé par le template Nginx pour proxifier /api (filet de sécurité :
+            # normalement l'Ingress route déjà /api directement vers le backend)
+            - name: BACKEND_URL
+              value: "http://{{ include "commerce.backend.name" . }}:{{ .Values.backend.port }}"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "commerce.frontend.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- include "commerce.selectorLabels" (list . "frontend") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+  selector:
+    {{- include "commerce.selectorLabels" (list . "frontend") | nindent 4 }}

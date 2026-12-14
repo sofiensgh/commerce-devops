@@ -1,0 +1,89 @@
+# Valeurs pour prometheus-community/kube-prometheus-stack, dimensionnées pour
+# un nœud k3s unique t3.large (8 Go) du Learner Lab.
+
+# Alertmanager désactivé pour économiser la mémoire (pas d'envoi d'alertes ici).
+alertmanager:
+  enabled: false
+
+# Composants du control-plane que k3s n'expose pas comme Kubernetes "classique"
+# (tout est dans un seul binaire) : on les désactive pour éviter des cibles
+# Prometheus en erreur (DOWN) et de fausses alertes.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 30900
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 15s
+    # IMPORTANT : par défaut, Prometheus ne lit que les ServiceMonitor portant
+    # le label `release: <nom de la release monitoring>`. À false, il prend
+    # TOUS les ServiceMonitor du cluster (dont celui de notre chart commerce).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path   # StorageClass par défaut de k3s
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+
+grafana:
+  service:
+    type: NodePort
+    nodePort: 30300
+  persistence:
+    enabled: false   # dashboards provisionnés par ConfigMap : rien à perdre
+  defaultDashboardsTimezone: browser
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL   # lit aussi la ConfigMap de dashboard du namespace commerce
+    datasources:
+      enabled: true
+      uid: prometheus        # uid référencé par notre dashboard JSON
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 512Mi
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi

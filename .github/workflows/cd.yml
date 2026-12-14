@@ -1,0 +1,179 @@
+# =============================================================================
+# CD — Déploiement sur AWS Academy Learner Lab (k3s + Helm via SSH)
+#
+#   Par défaut : MANUEL (Actions > CD > Run workflow) pour ne jamais toucher
+#   AWS quand le lab est éteint ou que les identifiants ont expiré.
+#   Optionnel : automatique après une CI réussie sur main SI la variable de
+#   dépôt AUTO_DEPLOY vaut "true" (à activer seulement pendant une session lab).
+#
+#   Secrets (environnement GitHub "learner-lab") :
+#     AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN  (renouvelés à chaque session)
+#     EC2_SSH_KEY   : contenu de labsuser.pem
+#     DB_PASSWORD   : mot de passe PostgreSQL
+#     GHCR_PULL_TOKEN (optionnel) : PAT read:packages si les images restent privées
+#   Variables (optionnelles) : AWS_REGION (us-east-1), PROJECT_NAME (commerce-devops),
+#     AUTO_DEPLOY (false), INGRESS_HOST ("")
+# =============================================================================
+name: CD
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag d'image à déployer (SHA complet du commit). Vide = SHA du commit sélectionné."
+        required: false
+        default: ""
+      seed_demo_data:
+        description: "Insérer les données de démonstration si la base est vide"
+        type: boolean
+        default: true
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: read
+
+# Un seul déploiement à la fois ; on n'annule jamais un déploiement en cours.
+concurrency:
+  group: cd-learner-lab
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Déployer sur k3s (Learner Lab)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && vars.AUTO_DEPLOY == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Environnement GitHub : porte les secrets et peut exiger une approbation manuelle.
+    environment:
+      name: learner-lab
+      url: ${{ steps.target.outputs.url }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      PROJECT_NAME: ${{ vars.PROJECT_NAME || 'commerce-devops' }}
+      COMMIT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Le chart Helm déployé correspond exactement au commit des images
+          ref: ${{ env.COMMIT_SHA }}
+
+      - name: Paramètres du déploiement
+        id: params
+        run: |
+          TAG="${{ inputs.image_tag }}"
+          [ -z "$TAG" ] && TAG="$COMMIT_SHA"
+          {
+            echo "tag=$TAG"
+            echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Déploiement du tag $TAG"
+
+      - name: Vérifier que les images existent dans GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for c in backend frontend; do
+            docker manifest inspect "${{ steps.params.outputs.registry }}/commerce-$c:${{ steps.params.outputs.tag }}" > /dev/null \
+              || { echo "::error::Image commerce-$c:${{ steps.params.outputs.tag }} introuvable (la CI a-t-elle tourné sur main ?)"; exit 1; }
+          done
+
+      # Identifiants TEMPORAIRES du Learner Lab : la session token est obligatoire.
+      - name: Identifiants AWS (Learner Lab)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Vérifier la session AWS
+        run: |
+          aws sts get-caller-identity --output table || {
+            echo "::error::Identifiants expirés : démarrez le lab puis lancez scripts/update-github-aws-secrets.sh"
+            exit 1
+          }
+
+      - name: Trouver le nœud k3s (tags posés par Terraform)
+        id: target
+        run: |
+          read -r ID STATE SG <<< "$(aws ec2 describe-instances \
+            --filters "Name=tag:Project,Values=$PROJECT_NAME" "Name=tag:Role,Values=k3s-server" \
+                      "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+            --query 'Reservations[0].Instances[0].[InstanceId,State.Name,SecurityGroups[0].GroupId]' \
+            --output text)"
+          if [ -z "$ID" ] || [ "$ID" = "None" ]; then
+            echo "::error::Aucune instance trouvée : lancez d'abord terraform apply + ansible (scripts/lab-up.sh)"
+            exit 1
+          fi
+          if [ "$STATE" != "running" ]; then
+            echo "Instance $ID dans l'état $STATE : démarrage..."
+            aws ec2 wait instance-stopped --instance-ids "$ID" || true
+            aws ec2 start-instances --instance-ids "$ID" > /dev/null
+            aws ec2 wait instance-running --instance-ids "$ID"
+          fi
+          IP=$(aws ec2 describe-instances --instance-ids "$ID" \
+            --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+          {
+            echo "id=$ID"
+            echo "ip=$IP"
+            echo "sg=$SG"
+            echo "url=http://$IP"
+          } >> "$GITHUB_OUTPUT"
+          echo "Cible : $ID ($IP), security group $SG"
+
+      # Le SG n'autorise SSH que depuis l'IP de l'admin : on ouvre le port 22
+      # pour l'IP de CE runner uniquement, et on le referme quoi qu'il arrive.
+      - name: Ouvrir temporairement SSH pour le runner
+        id: sg
+        run: |
+          RUNNER_IP=$(curl -fsS https://checkip.amazonaws.com)
+          echo "cidr=$RUNNER_IP/32" >> "$GITHUB_OUTPUT"
+          aws ec2 authorize-security-group-ingress --group-id "${{ steps.target.outputs.sg }}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$RUNNER_IP/32,Description=github-actions-cd-${{ github.run_id }}}]"
+
+      - name: Clé SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/lab.pem
+          chmod 600 ~/.ssh/lab.pem
+
+      - name: Déployer avec Helm (scripts/deploy.sh)
+        env:
+          HOST: ${{ steps.target.outputs.ip }}
+          REGISTRY: ${{ steps.params.outputs.registry }}
+          IMAGE_TAG: ${{ steps.params.outputs.tag }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          SEED_DEMO_DATA: ${{ github.event_name == 'workflow_dispatch' && !inputs.seed_demo_data && 'false' || 'true' }}
+          INGRESS_HOST: ${{ vars.INGRESS_HOST }}
+          GHCR_PULL_USER: ${{ github.repository_owner }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          export SSH_KEY="$HOME/.ssh/lab.pem"
+          bash scripts/deploy.sh
+
+      - name: Refermer SSH et supprimer la clé
+        if: always()
+        run: |
+          rm -f ~/.ssh/lab.pem
+          if [ -n "${{ steps.sg.outputs.cidr }}" ]; then
+            aws ec2 revoke-security-group-ingress --group-id "${{ steps.target.outputs.sg }}" \
+              --protocol tcp --port 22 --cidr "${{ steps.sg.outputs.cidr }}" || true
+          fi
+
+      - name: Résumé
+        if: success()
+        run: |
+          {
+            echo "## Déploiement réussi"
+            echo "- Tag : \`${{ steps.params.outputs.tag }}\`"
+            echo "- Application : http://${{ steps.target.outputs.ip }}/"
+            echo "- API : http://${{ steps.target.outputs.ip }}/api/health"
+            echo "- Rollback : \`helm -n commerce rollback commerce\`"
+            echo ""
+            echo "> Pensez à \`terraform destroy\` (scripts/lab-down.sh) en fin de session."
+          } >> "$GITHUB_STEP_SUMMARY"

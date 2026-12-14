@@ -1,0 +1,71 @@
+---
+- name: Télécharger le script d'installation k3s
+  ansible.builtin.get_url:
+    url: https://get.k3s.io
+    dest: /usr/local/bin/k3s-install.sh
+    mode: "0755"
+
+# `creates` rend la tâche idempotente : si le binaire existe, on ne réinstalle pas.
+- name: Installer k3s (serveur mono-nœud, Traefik comme Ingress Controller)
+  ansible.builtin.command: /usr/local/bin/k3s-install.sh
+  args:
+    creates: /usr/local/bin/k3s
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+    INSTALL_K3S_EXEC: >-
+      server
+      --write-kubeconfig-mode 0644
+      --tls-san {{ public_ip }}
+      --node-external-ip {{ public_ip }}
+      --node-name k3s-server
+
+- name: S'assurer que le service k3s tourne
+  ansible.builtin.service:
+    name: k3s
+    state: started
+    enabled: true
+
+- name: Attendre que le nœud Kubernetes soit Ready
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=300s
+  changed_when: false
+
+- name: Créer ~/.kube pour l'utilisateur admin
+  ansible.builtin.file:
+    path: "/home/{{ admin_user }}/.kube"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0700"
+
+- name: Copier le kubeconfig pour l'utilisateur admin (kubectl sans sudo)
+  ansible.builtin.copy:
+    src: "{{ k3s_kubeconfig }}"
+    dest: "/home/{{ admin_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
+
+- name: Activer l'autocomplétion et l'alias k pour kubectl
+  ansible.builtin.blockinfile:
+    path: "/home/{{ admin_user }}/.bashrc"
+    marker: "# {mark} ANSIBLE kubectl"
+    block: |
+      export KUBECONFIG=$HOME/.kube/config
+      source <(kubectl completion bash)
+      alias k=kubectl
+      complete -o default -F __start_kubectl k
+
+- name: Récupérer le kubeconfig sur la machine de contrôle
+  ansible.builtin.fetch:
+    src: "{{ k3s_kubeconfig }}"
+    dest: "{{ playbook_dir }}/../artifacts/kubeconfig"
+    flat: true
+
+- name: Remplacer 127.0.0.1 par l'IP publique dans le kubeconfig local
+  ansible.builtin.replace:
+    path: "{{ playbook_dir }}/../artifacts/kubeconfig"
+    regexp: 'https://127\.0\.0\.1:6443'
+    replace: "https://{{ public_ip }}:6443"
+  delegate_to: localhost
+  become: false

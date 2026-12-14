@@ -1,0 +1,19 @@
+---
+# Versions épinglées : un rejeu du playbook installe exactement la même chose.
+k3s_version: "v1.37.3+k3s1"
+helm_version: "v3.22.2"
+kube_prometheus_stack_version: "96.2.1"
+
+# Utilisateur non-root qui utilisera kubectl / helm / docker
+admin_user: "{{ ansible_user }}"
+
+# Chemin du kubeconfig k3s sur le nœud
+k3s_kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+# Namespace et release du monitoring
+monitoring_namespace: monitoring
+monitoring_release: monitoring
+
+# Mot de passe admin Grafana : fourni par variable d'environnement
+#   export GRAFANA_ADMIN_PASSWORD='...'
+grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') | default('ChangeMe-Grafana-2026', true) }}"

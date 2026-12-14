@@ -1,0 +1,39 @@
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+# Indique au Prometheus Operator de scraper /metrics sur le Service backend.
+# Prometheus découvre ensuite automatiquement chaque pod (endpoints) du Service.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "commerce.backend.name" . }}
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "commerce.selectorLabels" (list . "backend") | nindent 6 }}
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+{{- end }}
+{{- if .Values.monitoring.grafanaDashboard.enabled }}
+---
+# Dashboard Grafana provisionné "as code" : le sidecar de Grafana surveille
+# les ConfigMaps portant le label grafana_dashboard=1 et les importe.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "commerce.fullname" . }}-grafana-dashboard
+  labels:
+    {{- include "commerce.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+data:
+  commerce.json: |-
+{{ .Files.Get "dashboards/commerce.json" | indent 4 }}
+{{- end }}

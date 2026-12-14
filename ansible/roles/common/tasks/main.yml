@@ -1,0 +1,51 @@
+---
+- name: Installer les paquets de base
+  ansible.builtin.apt:
+    name:
+      - apt-transport-https
+      - ca-certificates
+      - curl
+      - gnupg
+      - jq
+      - git
+      - python3-yaml
+      - bash-completion
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Vérifier si un swap est actif
+  ansible.builtin.command: swapon --show --noheadings
+  register: common_swap
+  changed_when: false
+
+- name: Désactiver le swap (recommandé pour Kubernetes)
+  ansible.builtin.command: swapoff -a
+  when: common_swap.stdout | length > 0
+  changed_when: true
+
+- name: Retirer le swap de /etc/fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s.*)$'
+    replace: '# \1'
+
+- name: Charger les modules noyau nécessaires au réseau des pods au démarrage
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+    mode: "0644"
+  notify: Charger les modules noyau
+
+- name: Paramètres sysctl pour Kubernetes
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-kubernetes.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables  = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward                 = 1
+      fs.inotify.max_user_instances       = 512
+    mode: "0644"
+  notify: Recharger sysctl

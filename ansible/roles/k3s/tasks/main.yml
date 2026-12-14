@@ -76,16 +76,17 @@
       alias k=kubectl
       complete -o default -F __start_kubectl k
 
-- name: Récupérer le kubeconfig sur la machine de contrôle
-  ansible.builtin.fetch:
+- name: Lire le kubeconfig du nœud
+  ansible.builtin.slurp:
     src: "{{ k3s_kubeconfig }}"
-    dest: "{{ playbook_dir }}/../artifacts/kubeconfig"
-    flat: true
+  register: k3s_kubeconfig_raw
 
-- name: Remplacer 127.0.0.1 par l'IP publique dans le kubeconfig local
-  ansible.builtin.replace:
-    path: "{{ playbook_dir }}/../artifacts/kubeconfig"
-    regexp: 'https://127\.0\.0\.1:6443'
-    replace: "https://{{ public_ip }}:6443"
+# Écrit le fichier local seulement si son contenu change (idempotent : changed=0
+# au 2e passage), avec l'IP publique à la place de 127.0.0.1.
+- name: Écrire le kubeconfig local (IP publique)
+  ansible.builtin.copy:
+    content: "{{ k3s_kubeconfig_raw.content | b64decode | replace('https://127.0.0.1:6443', 'https://' ~ public_ip ~ ':6443') }}"
+    dest: "{{ playbook_dir }}/../artifacts/kubeconfig"
+    mode: "0600"
   delegate_to: localhost
   become: false

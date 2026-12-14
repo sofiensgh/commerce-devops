@@ -7,7 +7,7 @@
 #
 # Variables optionnelles :
 #   SSH_USER (ubuntu) | NAMESPACE (commerce) | RELEASE (commerce)
-#   SEED_DEMO_DATA (true) | GHCR_PULL_USER + GHCR_PULL_TOKEN (packages privés)
+#   IMAGE_PULL_POLICY (Always) | SEED_DEMO_DATA (true) | GHCR_PULL_USER + GHCR_PULL_TOKEN (packages privés)
 #   INGRESS_HOST ("" = toutes les requêtes sur l'IP)
 set -euo pipefail
 
@@ -21,6 +21,7 @@ NAMESPACE="${NAMESPACE:-commerce}"
 RELEASE="${RELEASE:-commerce}"
 SEED_DEMO_DATA="${SEED_DEMO_DATA:-true}"
 INGRESS_HOST="${INGRESS_HOST:-}"
+IMAGE_PULL_POLICY="${IMAGE_PULL_POLICY:-Always}"   # IfNotPresent pour des images importées localement
 DB_SECRET="${RELEASE}-db-credentials"
 REMOTE_CHART="/tmp/${RELEASE}-chart"
 
@@ -81,7 +82,7 @@ remote "helm upgrade --install ${RELEASE} ${REMOTE_CHART} \
   --namespace ${NAMESPACE} \
   --set global.imageRegistry=${REGISTRY} \
   --set global.imageTag=${IMAGE_TAG} \
-  --set global.imagePullPolicy=Always \
+  --set global.imagePullPolicy=${IMAGE_PULL_POLICY} \
   --set postgresql.auth.existingSecret=${DB_SECRET} \
   --set backend.seedDemoData=${SEED_DEMO_DATA} \
   --set-string ingress.host=${INGRESS_HOST} \

@@ -50,6 +50,12 @@ variable "key_name" {
   default     = "vockey"
 }
 
+variable "ssh_public_key" {
+  description = "Clé publique SSH à importer (paire dédiée au projet). Vide = utiliser key_name existant (vockey)."
+  type        = string
+  default     = ""
+}
+
 variable "ssh_private_key_path" {
   description = "Chemin LOCAL de la clé privée (écrit dans l'inventaire Ansible)."
   type        = string

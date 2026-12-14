@@ -36,7 +36,7 @@
           grafana:
             adminPassword: "{{ grafana_admin_password }}"
         wait: true
-        wait_timeout: 15m
+        timeout: 15m
       no_log: true   # ne pas afficher le mot de passe Grafana dans les logs
 
     - name: Afficher les URL d'accès

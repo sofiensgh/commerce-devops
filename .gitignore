@@ -29,3 +29,6 @@ ansible/collections/
 .idea/
 .vscode/
 rendered.yaml
+
+# Mots de passe de démo (local uniquement)
+.demo-secrets.local

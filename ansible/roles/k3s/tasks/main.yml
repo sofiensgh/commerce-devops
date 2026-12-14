@@ -5,6 +5,28 @@
     dest: /usr/local/bin/k3s-install.sh
     mode: "0755"
 
+# Configuration déclarative de k3s : modifier ce fichier redémarre k3s (handler).
+# node-ip = IP PRIVÉE : l'API est annoncée aux pods sur le réseau du VPC.
+# (Ne pas utiliser --node-external-ip avec une EIP : les pods tenteraient de
+#  joindre l'API via l'IP publique, bloquée par le Security Group.)
+- name: Créer le dossier de configuration k3s
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: "0755"
+
+- name: Écrire la configuration k3s
+  ansible.builtin.copy:
+    dest: /etc/rancher/k3s/config.yaml
+    mode: "0644"   # aucun secret ici ; lisible par kubectl
+    content: |
+      write-kubeconfig-mode: "0644"
+      node-name: k3s-server
+      node-ip: {{ private_ip }}
+      tls-san:
+        - {{ public_ip }}
+  notify: Redémarrer k3s
+
 # `creates` rend la tâche idempotente : si le binaire existe, on ne réinstalle pas.
 - name: Installer k3s (serveur mono-nœud, Traefik comme Ingress Controller)
   ansible.builtin.command: /usr/local/bin/k3s-install.sh
@@ -12,12 +34,10 @@
     creates: /usr/local/bin/k3s
   environment:
     INSTALL_K3S_VERSION: "{{ k3s_version }}"
-    INSTALL_K3S_EXEC: >-
-      server
-      --write-kubeconfig-mode 0644
-      --tls-san {{ public_ip }}
-      --node-external-ip {{ public_ip }}
-      --node-name k3s-server
+    INSTALL_K3S_EXEC: server
+
+- name: Appliquer un éventuel changement de configuration maintenant
+  ansible.builtin.meta: flush_handlers
 
 - name: S'assurer que le service k3s tourne
   ansible.builtin.service:

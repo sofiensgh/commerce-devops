@@ -130,12 +130,19 @@ resource "aws_vpc_security_group_egress_rule" "all" {
 # Instance EC2 : nœud k3s unique (control-plane + worker)
 ###############################################################################
 
+# Paire de clés dédiée au projet (autorisée dans le Learner Lab), si fournie.
+resource "aws_key_pair" "project" {
+  count      = var.ssh_public_key == "" ? 0 : 1
+  key_name   = "${var.project_name}-key"
+  public_key = var.ssh_public_key
+}
+
 resource "aws_instance" "k3s" {
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public.id
   vpc_security_group_ids = [aws_security_group.k3s.id]
-  key_name               = var.key_name
+  key_name               = var.ssh_public_key == "" ? var.key_name : aws_key_pair.project[0].key_name
 
   # Réutilisation de LabRole via son instance profile existant.
   iam_instance_profile = var.lab_instance_profile

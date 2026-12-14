@@ -35,13 +35,15 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # Attend que PostgreSQL accepte les connexions avant de lancer l'API
+        # Attend que PostgreSQL accepte les connexions avant de lancer l'API.
+        # -U explicite : l'uid 1000 n'existe pas dans l'image postgres, et sans
+        # nom d'utilisateur pg_isready répond « no attempt » sans tester la base.
         - name: wait-for-db
           image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
           command:
             - sh
             - -c
-            - until pg_isready -h "$DB_HOST" -p "$DB_PORT"; do echo "attente de PostgreSQL..."; sleep 2; done
+            - until pg_isready -h "$DB_HOST" -p "$DB_PORT" -U healthcheck; do echo "attente de PostgreSQL..."; sleep 2; done
           envFrom:
             - configMapRef:
                 name: {{ include "commerce.backend.name" . }}

@@ -58,7 +58,7 @@ jobs:
       PROJECT_NAME: ${{ vars.PROJECT_NAME || 'commerce-devops' }}
       COMMIT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # Le chart Helm déployé correspond exactement au commit des images
           ref: ${{ env.COMMIT_SHA }}

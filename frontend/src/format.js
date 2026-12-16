@@ -1,4 +1,4 @@
-const currency = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const currency = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'TND' });
 const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
 
 export const formatPrice = (value) => currency.format(Number(value) || 0);

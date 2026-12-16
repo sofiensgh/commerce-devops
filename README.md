@@ -105,6 +105,15 @@ bash scripts/lab-up.sh
 bash scripts/lab-down.sh
 ```
 
+## Dépannage
+
+| Problème | Cause | Solution |
+|---|---|---|
+| AWS répond `ExpiredToken` | Les clés du Learner Lab sont temporaires (environ 4 h) | Cliquer sur Start Lab, recopier les 3 identifiants du jour avec `aws configure` (et `aws configure set aws_session_token <token>`), puis relancer `.\scripts\demo-start.ps1` |
+| Un pod reste en `Pending` | Le serveur n'a plus assez de CPU/RAM, ou le volume (PVC) n'est pas encore prêt | `kubectl -n commerce describe pod <nom-du-pod>` et lire la partie « Events » |
+| Docker Compose affiche `port is already allocated` | Un autre programme utilise déjà le port (8080, 3000, 5432...) | Arrêter ce programme, ou `docker compose down` si c'est une ancienne stack du projet, puis relancer |
+| Grafana (port 30300) ne s'ouvre pas | Le pare-feu AWS n'autorise qu'une seule IP, et la vôtre a changé | Relancer `.\scripts\demo-start.ps1`, qui ajoute la nouvelle IP au Security Group |
+
 ## API REST
 
 | Méthode | Route | Description |

@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS products (
   name        VARCHAR(150) NOT NULL,
   sku         VARCHAR(50)  NOT NULL UNIQUE,
   description TEXT,
-  price       NUMERIC(10,2) NOT NULL CHECK (price >= 0),
+  price       NUMERIC(11,3) NOT NULL CHECK (price >= 0),
   stock       INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
   category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
   status      VARCHAR(20) NOT NULL DEFAULT 'PENDING'
               CHECK (status IN ('PENDING','PAID','SHIPPED','CANCELLED')),
-  total       NUMERIC(12,2) NOT NULL DEFAULT 0,
+  total       NUMERIC(13,3) NOT NULL DEFAULT 0,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -50,12 +50,27 @@ CREATE TABLE IF NOT EXISTS order_items (
   order_id    INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
   quantity    INTEGER NOT NULL CHECK (quantity > 0),
-  unit_price  NUMERIC(10,2) NOT NULL CHECK (unit_price >= 0)
+  unit_price  NUMERIC(11,3) NOT NULL CHECK (unit_price >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_orders_customer   ON orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+
+-- Bases créées avant le passage au dinar (3 décimales = millimes) : on élargit
+-- les colonnes une seule fois, sans perte de données.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'products'
+      AND column_name = 'price' AND numeric_scale < 3
+  ) THEN
+    ALTER TABLE products    ALTER COLUMN price      TYPE NUMERIC(11,3);
+    ALTER TABLE orders      ALTER COLUMN total      TYPE NUMERIC(13,3);
+    ALTER TABLE order_items ALTER COLUMN unit_price TYPE NUMERIC(11,3);
+  END IF;
+END $$;
 `;
 
 // Verrou consultatif PostgreSQL : avec 2 réplicas de l'API qui démarrent en

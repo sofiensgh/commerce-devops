@@ -115,7 +115,7 @@ router.post('/', asyncHandler(async (req, res) => {
       item.unit_price = Number(p.price);
       total += item.unit_price * item.quantity;
     }
-    total = Math.round(total * 100) / 100;
+    total = Math.round(total * 1000) / 1000; // millimes
 
     const { rows } = await client.query(
       'INSERT INTO orders (customer_id, status, total) VALUES ($1, $2, $3) RETURNING id',

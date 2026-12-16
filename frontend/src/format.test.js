@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cartTotal, toPayload, STATUS_LABELS } from './format';
+import { cartTotal, formatPrice, toPayload, STATUS_LABELS } from './format';
 import { formatError, ApiError } from './api';
 
 describe('cartTotal', () => {
@@ -11,6 +11,10 @@ describe('cartTotal', () => {
   test('ignore les produits inconnus', () => {
     expect(cartTotal([{ product_id: 99, quantity: 1 }], [])).toBe(0);
   });
+});
+
+test('formatPrice affiche des dinars avec les millimes', () => {
+  expect(formatPrice(12.345).replace(/\s/g, ' ')).toBe('12,345 TND');
 });
 
 describe('toPayload', () => {

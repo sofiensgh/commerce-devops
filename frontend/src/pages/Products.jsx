@@ -25,7 +25,7 @@ export default function Products() {
   const fields = useMemo(() => [
     { name: 'name', label: 'Nom', required: true },
     { name: 'sku', label: 'SKU (lettres, chiffres, - _)', required: true },
-    { name: 'price', label: 'Prix (TND)', type: 'number', required: true, min: 0, step: '0.01' },
+    { name: 'price', label: 'Prix (TND)', type: 'number', required: true, min: 0, step: '0.001' },
     { name: 'stock', label: 'Stock', type: 'number', required: true, min: 0, step: '1' },
     {
       name: 'category_id',

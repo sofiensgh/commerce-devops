@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { cartTotal, formatDate, toPayload, STATUS_LABELS } from './format';
 import { cartTotal, formatPrice, toPayload, STATUS_LABELS } from './format';
 import { formatError, ApiError } from './api';
 
@@ -38,4 +39,9 @@ test('formatError détaille les erreurs de validation', () => {
 
 test('tous les statuts ont un libellé', () => {
   expect(Object.keys(STATUS_LABELS)).toEqual(['PENDING', 'PAID', 'SHIPPED', 'CANCELLED']);
+});
+
+
+test('formatDate affiche un tiret quand la date est vide', () => {
+expect(formatDate(null)).toBe('—');
 });
